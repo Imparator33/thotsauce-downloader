@@ -13,7 +13,7 @@ A small Windows desktop app for saving videos from thotsauce.ai, preferring 720p
 - Paste a video link and press **Enter** or **Add to Download Queue**. Right-click the URL field to paste a recognized thotsauce.ai link from the clipboard, or the clipboard text when no link is recognized.
 - Each link gets its own row with a live progress bar and percentage.
 - **Unlimited simultaneous downloads** by default. Use **Settings** to set a cap; extra links wait in the queue and start automatically.
-- **Settings → Automatically download new links copied to the clipboard**: copy a thotsauce.ai video link and the app queues it for you.
+- **Clipboard auto-download is on by default**: copy a thotsauce.ai video link and the app queues it for you. Turn it off under **Settings**.
 - Desktop notifications confirm clipboard-triggered downloads and completed videos (can be turned off in Settings).
 - The link box stays available while downloads run, so you can queue the next video immediately.
 - One per-video action button that changes between **Cancel**, **Retry**, and **Open** depending on the download state.
@@ -24,7 +24,7 @@ A small Windows desktop app for saving videos from thotsauce.ai, preferring 720p
 
 ## Requirements
 
-- Windows 10/11
+- 64-bit Windows 10/11
 - Google Chrome or Microsoft Edge (used when the site's security check is needed)
 - FFmpeg on `PATH` (recommended; without it, the app concatenates the stream into an `.mp4` file, but seeking or playback may vary)
 
@@ -39,7 +39,7 @@ Run `ThotsauceDownloader.exe` (from the release zip), or `dist\ThotsauceDownload
 3. Press **Add to Download Queue** (or Enter).
 4. If a browser window opens, complete the security check in it. Downloading starts automatically.
 
-Open **Settings** to change the simultaneous-download limit (default **Unlimited**) or enable **Automatically download new links copied to the clipboard**. With clipboard watching on, any newly copied link for `thotsauce.ai/v/...` is queued using the quality and folder currently shown in the main window. Existing clipboard content is ignored when you enable the option. A Windows notification appears when the link is queued and when a download finishes.
+Clipboard auto-download is **on by default**. Copy a link for `thotsauce.ai/v/...` and it is queued using the quality and folder currently shown in the main window. The link already in the clipboard when the app starts or when you turn the option on is ignored until you copy it again. Open **Settings** to turn clipboard auto-download off or change the simultaneous-download limit (default **Unlimited**). A Windows notification appears when the link is queued and when a download finishes.
 
 Right-clicking the video URL field pastes a recognized `thotsauce.ai/v/...` link from the clipboard, or the clipboard text if no link is recognized, replacing anything already there.
 

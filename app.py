@@ -28,6 +28,7 @@ from tkinter import filedialog, messagebox, ttk
 import downloader
 
 APP_TITLE = "Thotsauce Downloader"
+APP_VERSION = "1.0.1"
 AUTHOR = "SMG Imparator33"
 DISCLAIMER = "Not affiliated with thotsauce.ai in any way."
 BG = "#f4f1f9"
@@ -252,7 +253,7 @@ class App(tk.Tk):
     def __init__(self, initial_url: str | None = None):
         _enable_dpi_awareness()
         super().__init__()
-        self.title(APP_TITLE)
+        self.title(f"{APP_TITLE} v{APP_VERSION}")
         try:
             self.iconbitmap(str(_resource_path("app.ico")))
         except Exception:
@@ -271,6 +272,7 @@ class App(tk.Tk):
         self.clipboard_watch = False
         self.notifications_enabled = True
         self._last_clipboard = ""
+        self._last_clipboard_seq: int | None = None
         self.notifier = DesktopNotifier()
         self.quality_map = QUALITY_LABELS
         self._build_style()
@@ -281,6 +283,11 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._poll_events)
         self.after(CLIPBOARD_POLL_MS, self._poll_clipboard)
+        self._append_log(
+            "Clipboard auto-download is on. Copy a thotsauce.ai video link to queue it."
+            if self.clipboard_watch
+            else "Clipboard auto-download is off. Turn it on in Settings."
+        )
 
     # Style
     def _build_style(self) -> None:
@@ -458,6 +465,13 @@ class App(tk.Tk):
             style="Card.TLabel",
             foreground=MUTED,
         ).pack(side="left", padx=(12, 0))
+        self.clipboard_hint_var = tk.StringVar()
+        ttk.Label(
+            actions,
+            textvariable=self.clipboard_hint_var,
+            style="Card.TLabel",
+            foreground=MUTED,
+        ).pack(side="left", padx=(12, 0))
         self.settings_btn = ttk.Button(
             actions, text="Settings", style="Secondary.TButton", command=self._open_settings
         )
@@ -553,11 +567,15 @@ class App(tk.Tk):
             if display:
                 self.quality_var.set(display)
         self.max_concurrent = _concurrency_from_config(config)
-        self.clipboard_watch = config.get("clipboard_watch") is True
+        # Clipboard auto-download is part of the normal workflow, so older
+        # configs without the key should get it enabled too. Only an explicit
+        # False keeps it off.
+        self.clipboard_watch = config.get("clipboard_watch") is not False
         self.notifications_enabled = config.get("notifications") is not False
         if self.clipboard_watch:
-            self._last_clipboard = (self._read_clipboard() or "").strip()
+            self._reset_clipboard_tracking()
         self._update_limit_hint()
+        self._update_clipboard_hint()
 
     def _save_preferences(self) -> None:
         changes = {}
@@ -581,11 +599,46 @@ class App(tk.Tk):
         else:
             self.limit_hint_var.set(f"Up to {self.max_concurrent} downloads run at once.")
 
+    def _update_clipboard_hint(self) -> None:
+        self.clipboard_hint_var.set(
+            "Clipboard auto-download: ON" if self.clipboard_watch else "Clipboard auto-download: OFF"
+        )
+
     def _read_clipboard(self) -> str | None:
         try:
             return self.clipboard_get()
         except tk.TclError:
             return None
+
+    def _clipboard_sequence(self) -> int | None:
+        """Return Windows' clipboard change counter when available.
+
+        The counter changes on every copy operation, even when the copied text
+        is identical to what was already on the clipboard. Polling only the
+        text misses that case, so the UI can appear dead after re-copying the
+        same link.
+        """
+        if os.name != "nt":
+            return None
+        try:
+            return int(ctypes.windll.user32.GetClipboardSequenceNumber())
+        except Exception:
+            return None
+
+    def _reset_clipboard_tracking(self) -> None:
+        # A copy that happened before watching was enabled/started must not be
+        # queued. Reading the sequence after the text avoids queuing a copy
+        # that raced with this baseline snapshot.
+        self._last_clipboard = (self._read_clipboard() or "").strip()
+        self._last_clipboard_seq = self._clipboard_sequence()
+
+    def _queue_clipboard_text(self, text: str) -> None:
+        match = CLIPBOARD_URL_RE.search(text)
+        if not match:
+            return
+        raw_url = match.group(0)
+        self._append_log(f"Clipboard link detected: {raw_url}")
+        self._enqueue_url(raw_url, source="clipboard")
 
     def _browse_folder(self) -> None:
         chosen = filedialog.askdirectory(
@@ -663,7 +716,7 @@ class App(tk.Tk):
         ttk.Label(
             panel,
             text="Clipboard watching uses the quality and save folder shown on the main window. "
-            "Existing clipboard content is ignored until a new link is copied.",
+            "The link already in the clipboard when you turn this on is ignored until you copy it again.",
             style="Subtitle.TLabel",
             wraplength=430,
             justify="left",
@@ -683,17 +736,18 @@ class App(tk.Tk):
             self.clipboard_watch = bool(clipboard_var.get())
             self.notifications_enabled = bool(notify_var.get())
             if self.clipboard_watch and not was_watching:
-                self._last_clipboard = (self._read_clipboard() or "").strip()
+                self._reset_clipboard_tracking()
             _update_config(
                 max_concurrent=new_limit,
                 clipboard_watch=self.clipboard_watch,
                 notifications=self.notifications_enabled,
             )
             self._update_limit_hint()
+            self._update_clipboard_hint()
             self._append_log(
                 "Settings saved: "
                 + ("unlimited downloads" if new_limit is None else f"limit {new_limit}")
-                + (", clipboard auto-download on" if self.clipboard_watch else "")
+                + (", clipboard auto-download on" if self.clipboard_watch else ", clipboard auto-download off")
             )
             dialog.destroy()
             self._schedule()
@@ -734,16 +788,26 @@ class App(tk.Tk):
     def _poll_clipboard(self) -> None:
         try:
             if self.clipboard_watch:
-                clipboard = self._read_clipboard()
-                if clipboard is not None:
-                    text = clipboard.strip()
-                    if text != self._last_clipboard:
-                        self._last_clipboard = text
-                        match = CLIPBOARD_URL_RE.search(text)
-                        if match:
-                            raw_url = match.group(0)
-                            self._append_log(f"Clipboard link detected: {raw_url}")
-                            self._enqueue_url(raw_url, source="clipboard")
+                sequence = self._clipboard_sequence()
+                if sequence is not None:
+                    # Windows has a real clipboard-change counter. Use it so
+                    # copying an identical link again still counts as a copy.
+                    if self._last_clipboard_seq is None:
+                        self._last_clipboard_seq = sequence
+                    elif sequence != self._last_clipboard_seq:
+                        self._last_clipboard_seq = sequence
+                        clipboard = self._read_clipboard()
+                        if clipboard is not None:
+                            text = clipboard.strip()
+                            self._last_clipboard = text
+                            self._queue_clipboard_text(text)
+                else:
+                    clipboard = self._read_clipboard()
+                    if clipboard is not None:
+                        text = clipboard.strip()
+                        if text != self._last_clipboard:
+                            self._last_clipboard = text
+                            self._queue_clipboard_text(text)
         finally:
             self.after(CLIPBOARD_POLL_MS, self._poll_clipboard)
 
