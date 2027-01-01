@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+build/
+*.spec
+*.log
+
+# Local runtime state
+.env
+session.json
+config.json
+
+# Local test and screenshot artifacts
+.*_test.py
+.shot_*.png
+.tmp/
